@@ -69,7 +69,10 @@ load_dotenv()
 
 # ── Config ───────────────────────────────────────────────────────────────────
 
-DISCORD_TOKEN = os.getenv("DISCORD_TOKEN", "")
+DISCORD_TOKEN = (
+    os.getenv("DISCORD_TOKEN", "")
+    or os.getenv("DISCORD_XYRA_MAC1_BOT_TOKEN", "")
+)
 CLAUDE_CMD = os.getenv("CLAUDE_CMD", "claude")
 CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "")  # blank = default
 DOCUMENTS_DIR = Path.home() / "Documents"
@@ -78,22 +81,46 @@ STATE_FILE = PROJECT_ROOT / "data" / "state.json"
 DEFAULT_CWD = str(DOCUMENTS_DIR)
 TYPING_INTERVAL = 8       # seconds between typing indicator refreshes
 
-HOME_CHANNEL_ID = int(os.getenv("HOME_CHANNEL_ID", "1466772067968880772"))
+HOME_CHANNEL_ID = int(os.getenv("HOME_CHANNEL_ID", "0"))
 PRIMARY_GUILD_ID: int = 0  # auto-detected from HOME_CHANNEL_ID in on_ready
-CODEX_BOT_USER_ID = os.getenv("CODEX_BOT_USER_ID", "1473339153839034408")
+CODEX_BOT_USER_ID = os.getenv("CODEX_BOT_USER_ID", "0")
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
 IMAGE_MODEL = "google/gemini-3.1-flash-image-preview"
 GENERATED_IMAGES_DIR = PROJECT_ROOT / "data" / "generated_images"
 
-# Suno music generation (see suno.py)
-from integrations.suno import enqueue_music
+# Optional integrations: each is wrapped in try/except so the bot can boot
+# without the matching dependency installed. If you re-enable a plugin in
+# data/config/claude_plugins.json, install its extras via `uv sync --extra <name>`
+# (see pyproject.toml).
+try:
+    # Suno music generation
+    from integrations.suno import enqueue_music
+except Exception as _suno_err:
+    enqueue_music = None
+    logging.getLogger("claudebot").warning(
+        f"Suno disabled: {type(_suno_err).__name__}: {_suno_err}"
+    )
 
-# Midjourney image generation (see midjourney.py)
-from integrations.midjourney import enqueue_midjourney
+try:
+    # Midjourney image generation (needs Pillow — `uv sync --extra midjourney`)
+    from integrations.midjourney import enqueue_midjourney
+except Exception as _mj_err:
+    enqueue_midjourney = None
+    logging.getLogger("claudebot").warning(
+        f"Midjourney disabled: {type(_mj_err).__name__}: {_mj_err}"
+    )
 
-# Council (multi-model research) — see council.py
-from integrations.council import call_gpt, call_researcher
-from integrations.council_prompt import build_opus_council_prompt
+try:
+    # Council (multi-model research)
+    from integrations.council import call_gpt, call_researcher
+    from integrations.council_prompt import build_opus_council_prompt
+except Exception as _council_err:
+    call_gpt = None
+    call_researcher = None
+    build_opus_council_prompt = None
+    logging.getLogger("claudebot").warning(
+        f"Council disabled: {type(_council_err).__name__}: {_council_err}"
+    )
 
 # Voice pipeline (see voice.py) — optional, needs websockets + voice_recv
 # Patch voice_recv BEFORE importing voice.py (fixes OpusError: corrupted stream)
@@ -189,10 +216,12 @@ _last_msg_time: dict[str, float] = {}       # ctx_key -> epoch of last user mess
 _ctx_processing: set[str] = set()           # ctx_keys currently being handled
 _ctx_pending: dict[str, list[str]] = {}     # ctx_key -> queued user_msgs to send next turn
 
-# Guilds where the bot runs with full trust (no safety notes, full metadata)
+# Guilds where the bot runs with full trust (no safety notes, full metadata).
+# Set TRUSTED_GUILD_IDS in .env as a comma-separated list of guild IDs.
 _TRUSTED_GUILDS = {
-    1061615370068303902,   # lyra's server (primary)
-    1468279688630636688,   # hehe
+    int(x.strip())
+    for x in os.getenv("TRUSTED_GUILD_IDS", "").split(",")
+    if x.strip().isdigit()
 }
 
 # Council: GPT conversation history per thread (channel_id -> list of messages)

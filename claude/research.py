@@ -88,7 +88,7 @@ async def try_handle_research_command(
         typing_task = asyncio.create_task(_keep_typing())
         try:
             await thread.typing()
-            seed = f"lyra: {topic}"
+            seed = topic
             result = await pp.send(seed)
         finally:
             typing_task.cancel()

@@ -30,10 +30,11 @@ MJ_BOT_ID = 936929561302675456
 MJ_IMAGINE_CMD_ID = "938956540159881230"
 MJ_IMAGINE_CMD_VERSION = "1237876415471554623"
 
-# Channel where we send /imagine (dedicated MJ channel)
-MJ_CHANNEL_ID = "1485465916866170982"
-# Guild
-MJ_GUILD_ID = "1061615370068303902"
+# Channel where we send /imagine (dedicated MJ channel). Override via env vars
+# if you actually wire up Midjourney; otherwise these defaults are inert because
+# the midjourney plugin is disabled by default in claudebot-mac.
+MJ_CHANNEL_ID = os.getenv("MJ_CHANNEL_ID", "")
+MJ_GUILD_ID = os.getenv("MJ_GUILD_ID", "")
 
 
 # ── Slash command submission ───────────────────────────────────────────────

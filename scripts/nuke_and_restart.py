@@ -6,6 +6,10 @@ Usage:
 
 Targets only claudebot bot/supervisor processes. Does NOT kill unrelated Python
 processes. UV trampolines (launcher+child pairs) are expected and handled.
+
+Mac note: if the launchd agent (com.xyra.claudebot) is loaded, this script
+will prefer `launchctl kickstart -k` over a manual Popen — that lets launchd
+own the lifecycle and keeps KeepAlive/StandardOutPath wired up correctly.
 """
 
 import glob
@@ -163,26 +167,57 @@ def main():
 
     # Step 4: Start fresh supervisor
     print("\nStarting supervisor...")
-    venv_pythonw = os.path.join(_ROOT, ".venv", "Scripts", "pythonw.exe")
-    if not os.path.exists(venv_pythonw):
-        venv_pythonw = os.path.join(_ROOT, ".venv", "bin", "python")
-    run_py = os.path.join(_ROOT, "run.py")
 
-    p = subprocess.Popen(
-        [venv_pythonw, run_py],
-        cwd=_ROOT,
-        creationflags=(
-            subprocess.DETACHED_PROCESS
-            | subprocess.CREATE_NEW_PROCESS_GROUP
-            | subprocess.CREATE_NO_WINDOW
+    # On Mac, prefer launchctl kickstart if the launchd agent is loaded.
+    launchd_label = "com.xyra.claudebot"
+    launchd_domain = f"gui/{os.getuid()}" if hasattr(os, "getuid") else None
+    used_launchd = False
+    if launchd_domain is not None:
+        try:
+            r = subprocess.run(
+                ["launchctl", "print", f"{launchd_domain}/{launchd_label}"],
+                capture_output=True,
+                text=True,
+            )
+            if r.returncode == 0:
+                subprocess.run(
+                    ["launchctl", "kickstart", "-k", f"{launchd_domain}/{launchd_label}"],
+                    check=False,
+                )
+                print(f"  Kickstarted launchd agent {launchd_label} (launchd owns the lifecycle)")
+                used_launchd = True
+        except FileNotFoundError:
+            # launchctl not present (non-Mac) — fall through
+            pass
+
+    if not used_launchd:
+        # Resolve venv python: Unix path first, Windows fallback.
+        venv_python = os.path.join(_ROOT, ".venv", "bin", "python")
+        if not os.path.exists(venv_python):
+            venv_python = os.path.join(_ROOT, ".venv", "Scripts", "pythonw.exe")
+        run_py = os.path.join(_ROOT, "run.py")
+
+        if os.name == "nt":
+            popen_kwargs = dict(
+                creationflags=(
+                    subprocess.DETACHED_PROCESS
+                    | subprocess.CREATE_NEW_PROCESS_GROUP
+                    | subprocess.CREATE_NO_WINDOW
+                ),
+            )
+        else:
+            # POSIX: detach from this terminal so the supervisor outlives us.
+            popen_kwargs = dict(start_new_session=True)
+
+        p = subprocess.Popen(
+            [venv_python, run_py],
+            cwd=_ROOT,
+            close_fds=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            **popen_kwargs,
         )
-        if os.name == "nt"
-        else 0,
-        close_fds=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    print(f"  Supervisor launched (PID {p.pid})")
+        print(f"  Supervisor launched (PID {p.pid})")
 
     # Step 5: Wait for bots
     print("  Waiting 10s for bots to come up...")

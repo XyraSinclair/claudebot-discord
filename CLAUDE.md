@@ -1,45 +1,64 @@
-# claudebot
+# claudebot-mac
 
-Discord bot that bridges to Claude Code.
+Discord bot that bridges Discord channels and threads to a long-lived Claude
+Code CLI process per context. Mac fork of [lyramakesmusic/claudebot-discord]
+(https://github.com/lyramakesmusic/claudebot-discord).
 
-## ⚠️ CRITICAL — DO NOT MODIFY FROM OUTSIDE THIS PROJECT
-
-**This codebase is PRODUCTION INFRASTRUCTURE.** It runs 24/7 and is the owner's
-only way to communicate with her AI assistants remotely. If it breaks while she
-is away from her desktop, she has NO way to fix it.
-
-**Rules for ALL Claude Code sessions (including those in other projects):**
-
-1. **NEVER wire external projects into claudebot.** If a project needs a Discord
-   bot, build it standalone — do NOT import from, modify, or integrate with this
-   codebase unless the user EXPLICITLY says "modify claudebot" in THIS project's
-   thread.
-2. **NEVER modify files in this directory** (`C:\Users\Lyra\Documents\claudebot\`)
-   from a session whose cwd is elsewhere. If you find yourself reaching into this
-   path from another project — STOP. You are about to break production.
-3. **NEVER add dependencies, change supervisor config, or touch .env** from outside.
-4. If you think you need to integrate with claudebot, **ask the user first**.
-   The answer is almost certainly "no, make it standalone."
-
-Violations of these rules have caused multi-hour outages requiring manual rescue.
+This is Xyra's local instance, running on macOS via launchd. Upstream is
+Lyra's instance, running on Windows via Scheduled Task. The two repos share
+the bridge architecture and plugin system; everything else differs.
 
 ## Project Layout
 
 - `bot.py`: root wrapper that starts `claude/bot.py`
-- `codex_bot.py`: root wrapper that starts `codex/bot.py`
-- `claude/`: Claude Discord bot implementation
-- `codex/`: Codex Discord bot implementation
+- `codex_bot.py`, `kimi_bot.py`: root wrappers (disabled by default on this fork)
+- `claude/`: Claude Discord bot implementation (the one we run)
+- `codex/`, `kimi/`: sibling bots, unused on this fork unless explicitly enabled
 - `shared/`: shared state/config/utility modules
-- `integrations/`: external integrations (council, suno, voice)
+- `integrations/`: external integrations (council, suno, voice, midjourney) — most disabled by default
 - `supervisor/`: supervisor process lifecycle and health logic
-- `data/`: runtime state and generated artifacts
-- `logs/`: bot/supervisor logs
-- `scripts/`: operational scripts
+- `data/`: runtime state, prompts, generated artifacts
+- `logs/`: bot + supervisor + launchd logs
+- `scripts/`: operational scripts (install_launchd.sh, nuke_and_restart.py, etc.)
 - `tests/`: test scripts
+
+## Lifecycle (Mac)
+
+```
+launchctl (RunAtLoad + KeepAlive)
+  → run.py (restarts supervisor if it exits)
+    → supervisor.py (restarts bots if they exit)
+      → claude/bot.py
+        → claude/bridge.py spawns persistent `claude` CLI processes per ctx
+```
+
+Install the launchd agent with `bash scripts/install_launchd.sh`.
+Restart with `bash scripts/restart.sh`.
+Tail logs with `tail -f logs/launchd.{out,err}.log logs/claudebot.log`.
+
+## Configuration
+
+All configuration lives in `.env` (gitignored). See `.env.example` for the full
+list. Required:
+
+- `DISCORD_TOKEN` (or `DISCORD_XYRA_MAC1_BOT_TOKEN` as fallback)
+- `OWNER_DISCORD_ID` — your Discord user ID
+
+Recommended:
+
+- `TRUSTED_GUILD_IDS` — comma-separated guild IDs you trust this bot in
+- `HOME_CHANNEL_ID` — the channel where orchestrator-mode runs (full project
+  list + image/music APIs); leave 0 to skip orchestrator mode
+
+Plugins: `data/config/claude_plugins.json` lists the active plugin set. The
+default Mac config disables `voice`, `suno`, `midjourney`, `image_gen`, and
+`council` because they need extra API keys or external services. To re-enable
+any of them, add the name back to the JSON list and provide the relevant
+keys in `.env`.
 
 ## Switching Claude Code Model
 
-The model is set in `~/.claude/settings.json`:
+Set the model in `~/.claude/settings.json`:
 
 ```json
 {
@@ -47,26 +66,21 @@ The model is set in `~/.claude/settings.json`:
 }
 ```
 
-### Model options:
-- `"opus"` — alias, auto-resolves to latest Opus
-- `"sonnet"` — alias, auto-resolves to latest Sonnet
-- `"claude-opus-4-6"` — explicit Opus 4.6 (current, released 2026-02-05)
-- `"claude-opus-4-5-20251101"` — explicit Opus 4.5
+Or pin per-bot via `CLAUDE_MODEL` in `.env` (overrides settings.json for this
+process tree only).
 
-The alias approach (`"opus"`) automatically picks up new versions, while explicit model IDs pin to a specific version.
+Aliases (`opus`, `sonnet`) auto-resolve to the latest model in their family.
 
-Note: Unlike 4.5, Opus 4.6 doesn't have a date suffix in its model ID.
+## Notes for Claude Code sessions touching this repo
 
-## Windows Desktop MCP
-
-Installed globally in `~/.claude/mcp.json` as `windows-desktop`. Uses [Windows-MCP](https://github.com/CursorTouch/Windows-MCP) via stdio transport — no persistent server needed, spins up on demand via `uvx`.
-
-**Must use Python 3.13** (Pillow C extensions broken on 3.14). Config:
-```json
-"windows-desktop": {
-  "command": "uvx",
-  "args": ["--python", "3.13", "windows-mcp"]
-}
-```
-
-Tools: Click, Type, Scroll, Move, Shortcut, Wait, Snapshot, App, Shell, Scrape.
+- This repo is *Xyra's* fork. Do not pull from `upstream` (lyramakesmusic) without
+  explicit confirmation — upstream tracks Lyra's Windows-specific config and
+  her personal personality file (`soul_calibration.md`).
+- The repo lives at `~/Documents/xyra_wishes/projects/claudebot-mac/` and runs
+  under launchd. To restart, prefer `bash scripts/restart.sh` or
+  `launchctl kickstart -k gui/$UID/com.xyra.claudebot` over killing processes
+  by hand — launchd will fight you.
+- Cross-platform care: the codebase has `os.name == "nt"` branches in several
+  places. The POSIX side is well-tested but if you add a new subprocess.Popen
+  call, remember to use `start_new_session=True` (not `CREATE_NEW_PROCESS_GROUP`)
+  on Mac.
